@@ -30,8 +30,10 @@ a{color:var(--bg)}
 <input id="hash" placeholder="Transaction hash (0x…)" aria-label="Transaction hash">
 <input id="client" placeholder="Client (optional)" aria-label="Client" maxlength="100">
 <input id="purpose" placeholder="Payment for (optional)" aria-label="Payment for" maxlength="200">
+<input id="memo" placeholder="Invoice # / memo (optional)" aria-label="Invoice number or memo" maxlength="100">
 <button id="go">Create receipt</button>
 <button id="print" hidden>Print or save as PDF</button>
+<button id="copy" hidden>Copy link</button>
 <div id="out" aria-live="polite"></div>
 </main>
 <script>
@@ -59,7 +61,7 @@ function money(hex){
 }
 $('go').onclick=async()=>{
   const out=$('out'),hash=$('hash').value.trim();
-  out.textContent='';$('print').hidden=true;
+  out.textContent='';$('print').hidden=true;$('copy').hidden=true;
   if(!/^0x[0-9a-fA-F]{64}$/.test(hash)){
     add(out,'div','The hash must start with 0x followed by 64 characters.','bad');return;
   }
@@ -91,8 +93,9 @@ $('go').onclick=async()=>{
     add(out,'dl','').id='note';
     out.insertBefore($('note'),out.querySelector('a').previousSibling);
     note();
+    receiptTx=hash;$('copy').textContent='Copy link';
     $('print').hidden=false;
-    if(location.protocol.startsWith('http')) history.replaceState(null,'','?tx='+hash);
+    if(location.protocol.startsWith('http')) {history.replaceState(null,'',link(hash));$('copy').hidden=false;}
   }catch(e){
     out.textContent='';
     add(out,'div',e instanceof TypeError?'Can’t reach the Base network. Open the file in a regular browser and check your connection.':e.message,'bad');
@@ -101,14 +104,29 @@ $('go').onclick=async()=>{
 function note(){
   const box=$('note');if(!box)return;
   box.textContent='';
-  const rows=[['Client',$('client').value.trim()],['Payment for',$('purpose').value.trim()]].filter(r=>r[1]);
+  const rows=[['Client',$('client').value.trim()],['Invoice # / memo',$('memo').value.trim()],['Payment for',$('purpose').value.trim()]].filter(r=>r[1]);
   for(const [k,v] of rows){add(box,'dt',k);add(box,'dd',v);}
   if(rows.length) add(box,'dt','Added by the user. Not verified by the blockchain.');
   box.hidden=!rows.length;
 }
-$('client').oninput=$('purpose').oninput=note;
+function link(tx){
+  const q=new URLSearchParams({tx});
+  for(const id of ['memo','purpose']){const v=$(id).value.trim();if(v)q.set(id,v);}
+  return location.origin+location.pathname+'?'+q;
+}
+let receiptTx='';
+$('client').oninput=$('memo').oninput=$('purpose').oninput=()=>{
+  note();$('copy').textContent='Copy link';
+  if(!$('copy').hidden) history.replaceState(null,'',link(receiptTx));
+};
+$('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(link(receiptTx));$('copy').textContent='Link copied';}
+  catch(e){$('copy').textContent='Copy the link from the address bar';}
+};
 $('print').onclick=()=>window.print();
-const shared=new URLSearchParams(location.search).get('tx');
+const params=new URLSearchParams(location.search);
+for(const id of ['memo','purpose']) $(id).value=(params.get(id)||'').slice(0,$(id).maxLength);
+const shared=params.get('tx');
 if(shared){$('hash').value=shared;$('go').click();}
 </script>
 </body>
