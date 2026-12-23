@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>USDC receipt on Base</title>
+<style>
+:root{--bg:#1f4fd8;--paper:#fff;--ink:#14213d;--mute:#5c6785;--line:#c5cbdc;--bad:#a4161a}
+*{box-sizing:border-box}
+body{margin:0;padding:24px 16px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:460px;margin:auto}
+h1{color:#fff;font-size:1.6rem;margin:0 0 16px}
+input,button{font:inherit;padding:12px;border:2px solid var(--ink);border-radius:4px;width:100%;margin-bottom:8px}
+input{background:#fff;color:var(--ink)}
+button{background:var(--ink);color:#fff;cursor:pointer}
+:focus-visible{outline:3px solid #ffd60a}
+#out{background:var(--paper);padding:20px;margin-top:12px;font-family:ui-monospace,Consolas,monospace;font-size:.9rem;overflow-wrap:anywhere}
+#out:empty{display:none}
+.sum{font-size:2rem;font-weight:700;margin:0 0 8px}
+dl{margin:0;border-top:2px dashed var(--line);padding:8px 0 12px}
+dt{color:var(--mute);margin-top:8px}dd{margin:0}
+.bad{color:var(--bad)}
+a{color:var(--bg)}
+@media print{body{background:#fff;padding:0}h1,input,button{display:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>USDC receipt on Base</h1>
+<input id="hash" placeholder="Transaction hash (0x…)" aria-label="Transaction hash">
+<input id="client" placeholder="Client (optional)" aria-label="Client" maxlength="100">
+<input id="purpose" placeholder="Payment for (optional)" aria-label="Payment for" maxlength="200">
+<button id="go">Create receipt</button>
+<button id="print" hidden>Print or save as PDF</button>
+<div id="out" aria-live="polite"></div>
+</main>
+<script>
+const RPC='https://mainnet.base.org';
+const USDC='0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+const TRANSFER='0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const $=id=>document.getElementById(id);
+
+async function rpc(method,params){
+  const r=await fetch(RPC,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+  if(!r.ok) throw new Error('The Base network did not respond. Try again in a minute.');
+  const j=await r.json();
+  if(j.error) throw new Error(j.error.message);
+  return j.result;
+}
+function add(parent,tag,text,cls){
+  const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;
+  parent.appendChild(e);return e;
+}
+function money(hex){
+  const v=BigInt(hex);
+  const frac=(v%1000000n).toString().padStart(6,'0').replace(/0+$/,'').padEnd(2,'0');
+  return (v/1000000n).toLocaleString('en-US')+'.'+frac+' USDC';
+}
+$('go').onclick=async()=>{
+  const out=$('out'),hash=$('hash').value.trim();
+  out.textContent='';$('print').hidden=true;
+  if(!/^0x[0-9a-fA-F]{64}$/.test(hash)){
+    add(out,'div','The hash must start with 0x followed by 64 characters.','bad');return;
+  }
+  $('go').disabled=true;add(out,'div','Looking up the transaction…');
+  try{
+    const rc=await rpc('eth_getTransactionReceipt',[hash]);
+    if(!rc) throw new Error('Transaction not found on Base. Check the network and the hash.');
+    if(rc.status!=='0x1') throw new Error('The transaction failed. No money was transferred.');
+    const logs=rc.logs.filter(l=>l.address.toLowerCase()===USDC&&l.topics[0]===TRANSFER&&l.topics.length===3);
+    if(!logs.length) throw new Error('This transaction has no USDC transfer.');
+    const block=await rpc('eth_getBlockByNumber',[rc.blockNumber,false]);
+    const date=new Date(Number(block.timestamp)*1000).toLocaleString('en-US',{timeZoneName:'short'});
+    out.textContent='';
+    for(const l of logs){
+      add(out,'p',money(l.data),'sum');
+      const dl=add(out,'dl','');
+      for(const [k,v] of [['From','0x'+l.topics[1].slice(26)],['To','0x'+l.topics[2].slice(26)],['Date',date]]){
+        add(dl,'dt',k);add(dl,'dd',v);
+      }
+    }
+    add(out,'div','Transaction: '+hash);
+    const a=add(out,'a','Verify on BaseScan');
+    a.href='https://basescan.org/tx/'+hash;a.target='_blank';a.rel='noopener';
+    add(out,'dl','').id='note';
+    out.insertBefore($('note'),out.querySelector('a').previousSibling);
+    note();
+    $('print').hidden=false;
+    if(location.protocol.startsWith('http')) history.replaceState(null,'','?tx='+hash);
+  }catch(e){
+    out.textContent='';
+    add(out,'div',e instanceof TypeError?'Can’t reach the Base network. Open the file in a regular browser and check your connection.':e.message,'bad');
+  }finally{$('go').disabled=false;}
+};
+function note(){
+  const box=$('note');if(!box)return;
+  box.textContent='';
+  const rows=[['Client',$('client').value.trim()],['Payment for',$('purpose').value.trim()]].filter(r=>r[1]);
+  for(const [k,v] of rows){add(box,'dt',k);add(box,'dd',v);}
+  if(rows.length) add(box,'dt','Added by the user. Not verified by the blockchain.');
+  box.hidden=!rows.length;
+}
+$('client').oninput=$('purpose').oninput=note;
+$('print').onclick=()=>window.print();
+const shared=new URLSearchParams(location.search).get('tx');
+if(shared){$('hash').value=shared;$('go').click();}
+</script>
+</body>
+</html>
